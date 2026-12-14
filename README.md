@@ -1,1 +1,1 @@
-# repo-1-app
+Automated PR gatekeeper pipeline target.
