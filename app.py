@@ -1,2 +1,5 @@
-# TODO: incomplete code without functions
-print("Hello World")
+def greet(name):
+    return f"Hello, {name}!"
+
+if __name__ == "__main__":
+    greet("Jenkins")
