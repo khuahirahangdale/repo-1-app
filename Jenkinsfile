@@ -6,7 +6,7 @@ pipeline {
         REPO_NAME    = 'repo-1-app'
     }
     stages {
-        stage('Checkout Source & Evaluation Repos') {
+        stage('Checkout Feature Branch & Eval Repo') {
             steps {
                 dir('source') {
                     checkout scm
@@ -16,27 +16,37 @@ pipeline {
                 }
             }
         }
-        stage('Run Static Code Evaluation') {
+        stage('Start Feature App & Run Live Tests') {
             steps {
                 dir('source') {
-                    sh 'python3 ../eval/eval_code.py'
+                    sh '''
+                        # 1. Start the feature-branch Flask app in the background
+                        BUILD_ID=dontKillMe nohup python3 app.py > app.log 2>&1 &
+                        echo $! > app.pid
+
+                        # 2. Wait 3 seconds for localhost:5000 to bind
+                        sleep 3
+
+                        # 3. Run Repo 2's live evaluation script against localhost:5000
+                        python3 ../eval/eval_live.py
+                    '''
                 }
             }
         }
-        stage('Analyze Report & Auto-Merge or Decline PR') {
+        stage('Analyze Live Report & Merge/Decline PR') {
             when {
                 changeRequest()
             }
             steps {
                 dir('source') {
                     script {
-                        def report = readJSON file: 'report.json'
+                        def report = readJSON file: 'live_report.json'
                         def prNumber = env.CHANGE_ID
 
-                        echo "Evaluation Score: ${report.score}% | Status: ${report.status} | PR #${prNumber}"
+                        echo "Live Test Score: ${report.score}% | Status: ${report.status} | PR #${prNumber}"
 
                         if (report.score >= 75) {
-                            echo "Score >= 75%. Auto-merging PR #${prNumber}..."
+                            echo "Live tests passed (>= 75%). Auto-merging PR #${prNumber}..."
                             sh """
                                 curl -s -X PUT \
                                   -H "Authorization: token ${GITHUB_TOKEN}" \
@@ -44,7 +54,7 @@ pipeline {
                                   https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/pulls/${prNumber}/merge
                             """
                         } else {
-                            echo "Score < 75%. Auto-declining PR #${prNumber}..."
+                            echo "Live tests failed (< 75%). Auto-declining PR #${prNumber}..."
                             sh """
                                 curl -s -X PATCH \
                                   -H "Authorization: token ${GITHUB_TOKEN}" \
@@ -55,6 +65,19 @@ pipeline {
                         }
                     }
                 }
+            }
+        }
+    }
+    post {
+        always {
+            // Stop the local Flask server so port 5000 is clean for the next PR
+            dir('source') {
+                sh '''
+                    if [ -f app.pid ]; then
+                        kill -9 $(cat app.pid) 2>/dev/null || true
+                        rm -f app.pid
+                    fi
+                '''
             }
         }
     }
